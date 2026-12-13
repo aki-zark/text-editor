@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>テキストエディタ</title>
+<style>
+:root {
+  --bg: #f6f7f8;
+  --panel: #ffffff;
+  --side: #eceef0;
+  --line: #d5d9dd;
+  --text: #1d2228;
+  --muted: #68717b;
+  --accent: #0b6e69;
+  --accent-text: #ffffff;
+  --hover: #dfe3e6;
+  --active: #cfe6e4;
+  --warn: #b4540a;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15191d;
+    --panel: #1b2025;
+    --side: #11151a;
+    --line: #2d343b;
+    --text: #dfe4e8;
+    --muted: #8b95a0;
+    --accent: #3fb3ab;
+    --accent-text: #08201f;
+    --hover: #242b32;
+    --active: #1f3a39;
+    --warn: #e59a5a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15191d; --panel: #1b2025; --side: #11151a; --line: #2d343b;
+  --text: #dfe4e8; --muted: #8b95a0; --accent: #3fb3ab; --accent-text: #08201f;
+  --hover: #242b32; --active: #1f3a39; --warn: #e59a5a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 "Yu Gothic UI", "Hiragino Sans", "Meiryo", system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+button, select {
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+button:hover, select:hover { background: var(--hover); }
+button:focus-visible, select:focus-visible, textarea:focus-visible, .node:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+button.primary {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+button.primary:hover { filter: brightness(1.08); }
+.sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+.spacer { flex: 1; }
+#title {
+  font-weight: 600;
+  margin-left: 6px;
+  max-width: 40vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#title.dirty::after { content: " ●"; color: var(--warn); }
+
+main { flex: 1; display: flex; min-height: 0; }
+aside {
+  width: 240px;
+  background: var(--side);
+  border-right: 1px solid var(--line);
+  overflow: auto;
+  padding: 8px 4px;
+  display: none;
+}
+aside.show { display: block; }
+#folderName { padding: 2px 8px 8px; color: var(--muted); font-size: 12px; }
+.tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+.tree ul { padding-left: 14px; }
+.node {
+  display: block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+.node:hover { background: var(--hover); }
+.node.current { background: var(--active); }
+.node.dir::before { content: "▸ "; color: var(--muted); }
+.node.dir.open::before { content: "▾ "; }
+.node.file::before { content: "· "; color: var(--muted); }
+
+.editor { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+textarea {
+  flex: 1;
+  width: 100%;
+  resize: none;
+  border: 0;
+  padding: 14px 18px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: "BIZ UDGothic", "MS Gothic", Consolas, Menlo, "Noto Sans Mono CJK JP", monospace;
+  font-size: 15px;
+  line-height: 1.65;
+  tab-size: 4;
+  white-space: pre;
+  overflow: auto;
+}
+textarea.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+textarea:focus { outline: none; }
+footer {
+  display: flex;
+  gap: 16px;
+  padding: 4px 12px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+#msg { flex: 1; }
+#msg.err { color: var(--warn); }
+#notice {
+  display: none;
+  padding: 6px 12px;
+  background: var(--active);
+  font-size: 13px;
+}
+#notice.show { display: block; }
+#findbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+#findbar[hidden] { display: none; }
+#fq {
+  flex: 1;
+  min-width: 120px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 4px 8px;
+}
+#fq:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#fCase[aria-pressed="true"] { background: var(--active); border-color: var(--accent); }
+#fcount { color: var(--muted); font-size: 12px; min-width: 4em; }
+@media (max-width: 640px) { aside.show { width: 160px; } }
+@media (prefers-reduced-motion: no-preference) { button { transition: background .12s; } }
+</style>
+</head>
+<body>
+
+<header>
+  <button id="btnNew">新規</button>
+  <button id="btnOpen">ファイルを開く</button>
+  <button id="btnFolder">フォルダを開く</button>
+  <span class="sep"></span>
+  <button id="btnSave" class="primary">上書き保存</button>
+  <button id="btnSaveAs">名前を付けて保存</button>
+  <button id="btnFind">検索</button>
+  <span id="title">無題</span>
+  <span class="spacer"></span>
+  <label>文字サイズ
+    <select id="size">
+      <option>12</option><option>14</option><option selected>15</option>
+      <option>17</option><option>20</option><option>24</option>
+    </select>
+  </label>
+  <button id="btnWrap" aria-pressed="false">折り返し: オフ</button>
+  <button id="btnTheme">テーマ</button>
+</header>
+
+<div id="notice">このブラウザは保存先の指定や上書き保存に対応していません。保存するとダウンロードフォルダにファイルが作られます。Chrome または Edge での利用をおすすめします。</div>
+
+<div id="findbar" hidden>
+  <input id="fq" type="search" placeholder="検索" aria-label="検索語" enterkeyhint="search" autocomplete="off">
+  <button id="fPrev" aria-label="前を検索">▲</button>
+  <button id="fNext" aria-label="次を検索">▼</button>
+  <button id="fCase" aria-pressed="false" title="大文字と小文字を区別">Aa</button>
+  <span id="fcount" aria-live="polite"></span>
+  <button id="fClose" aria-label="検索を閉じる">✕</button>
+</div>
+
+<main>
+  <aside id="side">
+    <div id="folderName"></div>
+    <ul class="tree" id="tree"></ul>
+  </aside>
+  <div class="editor">
+    <textarea id="ta" spellcheck="false" aria-label="編集エリア" placeholder="ここに入力するか、「ファイルを開く」でファイルを選んでください。"></textarea>
+  </div>
+</main>
+
+<footer>
+  <span id="msg">準備完了</span>
+  <span id="enc">UTF-8</span>
+  <span id="pos">1 行 1 列</span>
+  <span id="count">0 文字</span>
+</footer>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const ta = $('ta');
+  const hasFS = 'showOpenFilePicker' in window;
+  const hasDir = 'showDirectoryPicker' in window;
+
+  let handle = null;      // 現在開いているファイルのハンドル
+  let fileName = '無題';
+  let dirty = false;
+  let encoding = 'UTF-8';
+  let dirHandle = null;
+
+  if (!hasFS) $('notice').classList.add('show');
+  if (!hasDir) $('btnFolder').style.display = 'none';
+
+  // ---------- 表示更新 ----------
+  function setMsg(text, isErr) {
+    const m = $('msg');
+    m.textContent = text;
+    m.classList.toggle('err', !!isErr);
+  }
+  function refreshTitle() {
+    const t = $('title');
+    t.textContent = fileName;
+    t.classList.toggle('dirty', dirty);
+    document.title = (dirty ? '● ' : '') + fileName + ' - テキストエディタ';
+  }
+  function refreshStatus() {
+    const v = ta.value, p = ta.selectionStart;
+    const before = v.slice(0, p);
+    const line = before.split('\n').length;
+    const col = p - before.lastIndexOf('\n');
+    $('pos').textContent = line + ' 行 ' + col + ' 列';
+    $('count').textContent = [...v].length.toLocaleString() + ' 文字';
+    $('enc').textContent = encoding;
+  }
+  function setDirty(d) { dirty = d; refreshTitle(); }
+
+  ta.addEventListener('input', () => { setDirty(true); refreshStatus(); });
+  ['keyup', 'click', 'select'].forEach(e => ta.addEventListener(e, refreshStatus));
+
+  // Tab キーでタブ文字を入力
+  ta.addEventListener('keydown', e => {
+    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      const s = ta.selectionStart, en = ta.selectionEnd;
+      ta.setRangeText('\t', s, en, 'end');
+      setDirty(true); refreshStatus();
+    }
+  });
+
+  window.addEventListener('beforeunload', e => {
+    if (dirty) { e.preventDefault(); e.returnValue = ''; }
+  });
+
+  function confirmDiscard() {
+    return !dirty || confirm('保存していない変更があります。破棄して続けますか？');
+  }
+
+  // ---------- 文字コード判定 ----------
+  async function decode(file) {
+    const buf = await file.arrayBuffer();
+    try {
+      encoding = 'UTF-8';
+      return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+    } catch {
+      try {
+        encoding = 'Shift_JIS';
+        return new TextDecoder('shift_jis', { fatal: true }).decode(buf);
+      } catch {
+        encoding = 'UTF-8';
+        return new TextDecoder('utf-8').decode(buf);
+      }
+    }
+  }
+
+  async function loadFile(file, h) {
+    const text = await decode(file);
+    ta.value = text;
+    handle = h || null;
+    fileName = file.name;
+    setDirty(false);
+    refreshStatus();
+    ta.scrollTop = 0;
+    ta.setSelectionRange(0, 0);
+    setMsg('開きました: ' + file.name + (encoding !== 'UTF-8' ? '（' + encoding + ' として読み込み）' : ''));
+  }
+
+  // ---------- 新規 ----------
+  $('btnNew').onclick = () => {
+    if (!confirmDiscard()) return;
+    ta.value = ''; handle = null; fileName = '無題'; encoding = 'UTF-8';
+    setDirty(false); refreshStatus(); highlightCurrent(); ta.focus();
+    setMsg('新規ファイル');
+  };
+
+  // ---------- 開く ----------
+  async function openFile() {
+    if (!confirmDiscard()) return;
+    try {
+      if (hasFS) {
+        const [h] = await window.showOpenFilePicker({ multiple: false });
+        await loadFile(await h.getFile(), h);
+      } else {
+        const inp = document.createElement('input');
+        inp.type = 'file';
+        inp.onchange = async () => {
+          const f = inp.files[0];
+          if (f) await loadFile(f, null);
+        };
+        inp.click();
+      }
+      highlightCurrent();
+    } catch (err) {
+      if (err.name !== 'AbortError') setMsg('開けませんでした: ' + err.message, true);
+    }
+  }
+  $('btnOpen').onclick = openFile;
+
+  // ---------- 保存 ----------
+  function encodeText() {
+    if (encoding === 'Shift_JIS') {
+      const ok = confirm('このファイルは Shift_JIS で読み込まれました。保存すると UTF-8 に変換されます。続けますか？');
+      if (!ok) return null;
+      encoding = 'UTF-8';
+    }
+    return new TextEncoder().encode(ta.value);
+  }
+
+  async function writeTo(h) {
+    const data = encodeText();
+    if (!data) return false;
+    const w = await h.createWritable();
+    await w.write(data);
+    await w.close();
+    return true;
+  }
+
+  function downloadFallback() {
+    const data = encodeText();
+    if (!data) return;
+    const name = fileName === '無題' ? '無題.txt' : fileName;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([data], { type: 'text/plain;charset=utf-8' }));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    fileName = name;
+    setDirty(false); refreshStatus();
+    setMsg('ダウンロードしました: ' + name);
+  }
+
+  async function saveAs() {
+    if (!hasFS) return downloadFallback();
+    try {
+      const h = await window.showSaveFilePicker({
+        suggestedName: fileName === '無題' ? '無題.txt' : fileName
+      });
+      if (await writeTo(h)) {
+        handle = h;
+        fileName = h.name;
+        setDirty(false); refreshStatus();
+        setMsg('保存しました: ' + h.name);
+      }
+    } catch (err) {
+      if (err.name !== 'AbortError') setMsg('保存できませんでした: ' + err.message, true);
+    }
+  }
+
+  async function save() {
+    if (!handle) return saveAs();
+    try {
+      if (await writeTo(handle)) {
+        setDirty(false); refreshStatus();
+        setMsg('保存しました: ' + fileName);
+      }
+    } catch (err) {
+      setMsg('保存できませんでした: ' + err.message, true);
+    }
+  }
+  $('btnSave').onclick = save;
+  $('btnSaveAs').onclick = saveAs;
+
+  document.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const k = e.key.toLowerCase();
+    if (k === 's') { e.preventDefault(); e.shiftKey ? saveAs() : save(); }
+    else if (k === 'o') { e.preventDefault(); openFile(); }
+    else if (k === 'f') { e.preventDefault(); openFind(); }
+  });
+
+  // ---------- フォルダ ----------
+  async function listDir(dh) {
+    const dirs = [], files = [];
+    for await (const [name, h] of dh.entries()) {
+      (h.kind === 'directory' ? dirs : files).push([name, h]);
+    }
+    const cmp = (a, b) => a[0].localeCompare(b[0], 'ja');
+    return [...dirs.sort(cmp), ...files.sort(cmp)];
+  }
+
+  async function fillList(ul, dh) {
+    ul.textContent = '';
+    let entries;
+    try { entries = await listDir(dh); }
+    catch (err) { setMsg('フォルダを読めませんでした: ' + err.message, true); return; }
+    for (const [name, h] of entries) {
+      const li = document.createElement('li');
+      const n = document.createElement('span');
+      n.className = 'node ' + (h.kind === 'directory' ? 'dir' : 'file');
+      n.textContent = name;
+      n.title = name;
+      n.tabIndex = 0;
+      n._handle = h;
+      li.appendChild(n);
+      if (h.kind === 'directory') {
+        const sub = document.createElement('ul');
+        sub.hidden = true;
+        li.appendChild(sub);
+        const toggle = async () => {
+          const open = sub.hidden;
+          sub.hidden = !open;
+          n.classList.toggle('open', open);
+          if (open && !sub.childElementCount) await fillList(sub, h);
+        };
+        n.onclick = toggle;
+        n.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
+      } else {
+        const go = async () => {
+          if (!confirmDiscard()) return;
+          try {
+            await loadFile(await h.getFile(), h);
+            highlightCurrent();
+          } catch (err) { setMsg('開けませんでした: ' + err.message, true); }
+        };
+        n.onclick = go;
+        n.onkeydown = e => { if (e.key === 'Enter') go(); };
+      }
+      ul.appendChild(li);
+    }
+    highlightCurrent();
+  }
+
+  async function highlightCurrent() {
+    const nodes = document.querySelectorAll('.node.file');
+    for (const n of nodes) {
+      let same = false;
+      if (handle && n._handle) {
+        try { same = await n._handle.isSameEntry(handle); } catch {}
+      }
+      n.classList.toggle('current', same);
+    }
+  }
+
+  $('btnFolder').onclick = async () => {
+    try {
+      dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+      $('folderName').textContent = '📁 ' + dirHandle.name;
+      $('side').classList.add('show');
+      await fillList($('tree'), dirHandle);
+      setMsg('フォルダを開きました: ' + dirHandle.name);
+    } catch (err) {
+      if (err.name !== 'AbortError') setMsg('フォルダを開けませんでした: ' + err.message, true);
+    }
+  };
+
+  // ---------- 検索 ----------
+  const fbar = $('findbar'), fq = $('fq'), fcount = $('fcount');
+  let fCase = false;
+  let shown = false; // 現在の一致箇所を編集エリアで選択表示済みか
+
+  // 位置計測用の見えない複製（検索結果が見える位置までスクロールするため）
+  const mirror = document.createElement('div');
+  mirror.setAttribute('aria-hidden', 'true');
+  Object.assign(mirror.style, {
+    position: 'absolute', visibility: 'hidden', left: '-99999px', top: '0',
+    boxSizing: 'border-box', border: '0', pointerEvents: 'none'
+  });
+  document.body.appendChild(mirror);
+
+  function reveal(pos) {
+    const cs = getComputedStyle(ta);
+    ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'tabSize',
+     'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+     'whiteSpace', 'overflowWrap'].forEach(p => { mirror.style[p] = cs[p]; });
+    mirror.style.width = ta.clientWidth + 'px';
+    mirror.textContent = ta.value.slice(0, pos);
+    const sp = document.createElement('span');
+    sp.textContent = '\u200b';
+    mirror.appendChild(sp);
+    const top = sp.offsetTop, left = sp.offsetLeft;
+    ta.scrollTop = Math.max(0, top - ta.clientHeight / 3);
+    ta.scrollLeft = ta.classList.contains('wrap') ? 0 : Math.max(0, left - ta.clientWidth / 2);
+    mirror.textContent = '';
+  }
+
+  function allMatches() {
+    const q = fq.value;
+    if (!q) return [];
+    const hay = fCase ? ta.value : ta.value.toLowerCase();
+    const nd = fCase ? q : q.toLowerCase();
+    const res = [];
+    let i = hay.indexOf(nd);
+    while (i !== -1) { res.push(i); i = hay.indexOf(nd, i + nd.length); }
+    return res;
+  }
+
+  function updateCount(m) {
+    if (!fq.value) { fcount.textContent = ''; return; }
+    if (!m.length) { fcount.textContent = '0 件'; return; }
+    const cur = shown ? m.indexOf(ta.selectionStart) : -1;
+    fcount.textContent = cur >= 0 ? (cur + 1) + ' / ' + m.length : m.length + ' 件';
+  }
+
+  // 一致箇所を選択状態にして表示する（キーボードは出さない）
+  function selectMatch(start) {
+    ta.inputMode = 'none';
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(start, start + fq.value.length);
+    reveal(start);
+    shown = true;
+    refreshStatus();
+  }
+
+  function step(dir) {
+    const m = allMatches();
+    if (!m.length) { updateCount(m); setMsg('見つかりません', true); return; }
+    const base = ta.selectionStart;
+    let t;
+    if (dir > 0) {
+      t = m.find(x => x > base);
+    } else {
+      for (let i = m.length - 1; i >= 0; i--) if (m[i] < base) { t = m[i]; break; }
+    }
+    let wrapped = false;
+    if (t === undefined) { t = dir > 0 ? m[0] : m[m.length - 1]; wrapped = true; }
+    selectMatch(t);
+    updateCount(m);
+    setMsg(wrapped ? (dir > 0 ? '先頭から検索しました' : '末尾から検索しました') : '');
+  }
+
+  function go(dir) {
+    if (!shown && dir > 0) {
+      const m = allMatches();
+      if (m.includes(ta.selectionStart)) { selectMatch(ta.selectionStart); updateCount(m); return; }
+    }
+    step(dir);
+  }
+
+  function openFind() {
+    fbar.hidden = false;
+    const s = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+    if (s && s.length < 100 && !s.includes('\n')) fq.value = s;
+    fq.focus();
+    fq.select();
+    if (fq.value) fq.dispatchEvent(new Event('input'));
+  }
+  function closeFind() {
+    fbar.hidden = true;
+    ta.inputMode = '';
+    ta.focus();
+  }
+
+  fq.addEventListener('input', () => {
+    shown = false;
+    const m = allMatches();
+    if (m.length) {
+      const base = ta.selectionStart;
+      const t = m.find(x => x >= base);
+      const start = t === undefined ? m[0] : t;
+      ta.setSelectionRange(start, start + fq.value.length);
+      reveal(start);
+    }
+    updateCount(m);
+    setMsg('');
+  });
+  fq.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
+  });
+  $('fNext').onclick = () => go(1);
+  $('fPrev').onclick = () => go(-1);
+  $('fClose').onclick = closeFind;
+  $('fCase').onclick = e => {
+    fCase = !fCase;
+    e.currentTarget.setAttribute('aria-pressed', fCase);
+    fq.dispatchEvent(new Event('input'));
+  };
+  $('btnFind').onclick = () => { fbar.hidden ? openFind() : closeFind(); };
+  // 編集エリアをタップしたらキーボードが出るように戻す
+  ta.addEventListener('pointerdown', () => { ta.inputMode = ''; });
+
+  // ---------- 表示設定 ----------
+  const KEY = 'simple-text-editor:settings';
+  let settings = { size: '15', wrap: false, theme: '' };
+  let storageOk = true;
+
+  function loadSettings() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) settings = Object.assign(settings, JSON.parse(raw));
+    } catch { storageOk = false; }
+  }
+  function saveSettings() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(settings));
+      if (!storageOk) storageOk = true;
+    } catch {
+      if (storageOk) {
+        storageOk = false;
+        setMsg('この開き方では設定を保存できません（次回は初期設定に戻ります）', true);
+      }
+    }
+  }
+  function applySettings() {
+    ta.style.fontSize = settings.size + 'px';
+    $('size').value = settings.size;
+    ta.classList.toggle('wrap', settings.wrap);
+    $('btnWrap').textContent = '折り返し: ' + (settings.wrap ? 'オン' : 'オフ');
+    $('btnWrap').setAttribute('aria-pressed', settings.wrap);
+    if (settings.theme) document.documentElement.dataset.theme = settings.theme;
+  }
+
+  $('size').onchange = e => {
+    settings.size = e.target.value;
+    applySettings(); saveSettings();
+  };
+  $('btnWrap').onclick = () => {
+    settings.wrap = !settings.wrap;
+    applySettings(); saveSettings();
+  };
+  $('btnTheme').onclick = () => {
+    const root = document.documentElement;
+    const isDark = root.dataset.theme
+      ? root.dataset.theme === 'dark'
+      : matchMedia('(prefers-color-scheme: dark)').matches;
+    settings.theme = isDark ? 'light' : 'dark';
+    applySettings(); saveSettings();
+  };
+
+  loadSettings();
+  applySettings();
+  if (!storageOk) setMsg('この開き方では設定を保存できません（次回は初期設定に戻ります）', true);
+
+  // ファイルをウィンドウにドロップして開く
+  window.addEventListener('dragover', e => e.preventDefault());
+  window.addEventListener('drop', async e => {
+    e.preventDefault();
+    if (!confirmDiscard()) return;
+    const item = e.dataTransfer.items[0];
+    try {
+      if (item && item.getAsFileSystemHandle) {
+        const h = await item.getAsFileSystemHandle();
+        if (h && h.kind === 'file') { await loadFile(await h.getFile(), h); highlightCurrent(); return; }
+      }
+      const f = e.dataTransfer.files[0];
+      if (f) await loadFile(f, null);
+    } catch (err) { setMsg('開けませんでした: ' + err.message, true); }
+  });
+
+  refreshTitle();
+  refreshStatus();
+})();
+</script>
+</body>
+</html>
