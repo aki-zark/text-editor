@@ -82,14 +82,21 @@ button.primary:hover { filter: brightness(1.08); }
 .sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
 .spacer { flex: 1; }
 #title {
-  font-weight: 600;
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 55vw;
   margin-left: 6px;
-  max-width: 40vw;
+  font-weight: 600;
+}
+#tname {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#title.dirty::after { content: " ●"; color: var(--warn); }
+#tdot { flex: none; margin-left: .3em; color: var(--warn); }
+#tdot[hidden] { display: none; }
 
 main { flex: 1; display: flex; min-height: 0; }
 aside {
@@ -158,15 +165,15 @@ footer {
 #notice.show { display: block; }
 #findbar {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 6px;
   padding: 6px 10px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
-  flex-wrap: wrap;
 }
 #findbar[hidden] { display: none; }
-#fq {
+.frow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#fq, #fr {
   flex: 1;
   min-width: 120px;
   font: inherit;
@@ -176,7 +183,7 @@ footer {
   border-radius: 5px;
   padding: 4px 8px;
 }
-#fq:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#fq:focus-visible, #fr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #fCase[aria-pressed="true"] { background: var(--active); border-color: var(--accent); }
 #fcount { color: var(--muted); font-size: 12px; min-width: 4em; }
 @media (max-width: 640px) { aside.show { width: 160px; } }
@@ -186,14 +193,14 @@ footer {
 <body>
 
 <header>
-  <button id="btnNew">新規</button>
+  <button id="btnNew" title="新しいタブで空のエディタを開く">新規</button>
   <button id="btnOpen">ファイルを開く</button>
   <button id="btnFolder">フォルダを開く</button>
   <span class="sep"></span>
   <button id="btnSave" class="primary">上書き保存</button>
   <button id="btnSaveAs">名前を付けて保存</button>
   <button id="btnFind">検索</button>
-  <span id="title">無題</span>
+  <span id="title"><span id="tname">無題</span><span id="tdot" role="img" aria-label="未保存" hidden>●</span></span>
   <span class="spacer"></span>
   <label>文字サイズ
     <select id="size">
@@ -208,12 +215,19 @@ footer {
 <div id="notice">このブラウザは保存先の指定や上書き保存に対応していません。保存するとダウンロードフォルダにファイルが作られます。Chrome または Edge での利用をおすすめします。</div>
 
 <div id="findbar" hidden>
-  <input id="fq" type="search" placeholder="検索" aria-label="検索語" enterkeyhint="search" autocomplete="off">
-  <button id="fPrev" aria-label="前を検索">▲</button>
-  <button id="fNext" aria-label="次を検索">▼</button>
-  <button id="fCase" aria-pressed="false" title="大文字と小文字を区別">Aa</button>
-  <span id="fcount" aria-live="polite"></span>
-  <button id="fClose" aria-label="検索を閉じる">✕</button>
+  <div class="frow">
+    <input id="fq" type="search" placeholder="検索" aria-label="検索語" enterkeyhint="search" autocomplete="off">
+    <button id="fPrev" aria-label="前を検索">▲</button>
+    <button id="fNext" aria-label="次を検索">▼</button>
+    <button id="fCase" aria-pressed="false" title="大文字と小文字を区別">Aa</button>
+    <span id="fcount" aria-live="polite"></span>
+    <button id="fClose" aria-label="検索を閉じる">✕</button>
+  </div>
+  <div class="frow">
+    <input id="fr" type="text" placeholder="置換後の文字" aria-label="置換後の文字" enterkeyhint="done" autocomplete="off">
+    <button id="fRep">置換</button>
+    <button id="fRepAll">すべて置換</button>
+  </div>
 </div>
 
 <main>
@@ -256,9 +270,9 @@ footer {
     m.classList.toggle('err', !!isErr);
   }
   function refreshTitle() {
-    const t = $('title');
-    t.textContent = fileName;
-    t.classList.toggle('dirty', dirty);
+    $('tname').textContent = fileName;
+    $('title').title = fileName;
+    $('tdot').hidden = !dirty;
     document.title = (dirty ? '● ' : '') + fileName + ' - テキストエディタ';
   }
   function refreshStatus() {
@@ -323,11 +337,10 @@ footer {
   }
 
   // ---------- 新規 ----------
+  // 現在のタブはそのままに、空の状態のエディタを新しいタブで開く
   $('btnNew').onclick = () => {
-    if (!confirmDiscard()) return;
-    ta.value = ''; handle = null; fileName = '無題'; encoding = 'UTF-8';
-    setDirty(false); refreshStatus(); highlightCurrent(); ta.focus();
-    setMsg('新規ファイル');
+    const w = window.open(location.href, '_blank');
+    if (!w) setMsg('新しいタブを開けませんでした（ポップアップがブロックされている可能性があります）', true);
   };
 
   // ---------- 開く ----------
@@ -625,6 +638,71 @@ footer {
   $('btnFind').onclick = () => { fbar.hidden ? openFind() : closeFind(); };
   // 編集エリアをタップしたらキーボードが出るように戻す
   ta.addEventListener('pointerdown', () => { ta.inputMode = ''; });
+
+  // ---------- 置換 ----------
+  const fr = $('fr');
+
+  // 元に戻す（Ctrl+Z）が効くよう、可能なら execCommand で書き換える
+  function insertText(text) {
+    let ok = false;
+    try {
+      ok = text === '' ? document.execCommand('delete') : document.execCommand('insertText', false, text);
+    } catch { ok = false; }
+    if (!ok) ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end');
+    setDirty(true);
+    refreshStatus();
+  }
+
+  function replaceOne() {
+    const q = fq.value;
+    if (!q) { fq.focus(); return; }
+    const s = ta.selectionStart, e = ta.selectionEnd;
+    const sel = ta.value.slice(s, e);
+    const isMatch = e - s === q.length && (fCase ? sel === q : sel.toLowerCase() === q.toLowerCase());
+    if (!isMatch) { go(1); return; } // まず一致箇所を選択する
+    ta.inputMode = 'none';
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(s, e);
+    insertText(fr.value);
+    const m = allMatches();
+    if (!m.length) { shown = false; updateCount(m); setMsg('置換しました。これ以上ありません'); return; }
+    const base = ta.selectionStart;
+    const t = m.find(x => x >= base);
+    selectMatch(t === undefined ? m[0] : t);
+    updateCount(m);
+    setMsg(t === undefined ? '置換しました（先頭から検索）' : '置換しました');
+  }
+
+  function replaceAll() {
+    const q = fq.value;
+    if (!q) { fq.focus(); return; }
+    const m = allMatches();
+    if (!m.length) { updateCount(m); setMsg('見つかりません', true); return; }
+    if (!confirm(m.length + ' 件を「' + fr.value + '」に置換しますか？')) return;
+    const r = fr.value, text = ta.value;
+    let out = '', last = 0;
+    for (const i of m) { out += text.slice(last, i) + r; last = i + q.length; }
+    out += text.slice(last);
+    const st = ta.scrollTop;
+    ta.inputMode = 'none';
+    ta.focus({ preventScroll: true });
+    ta.select();
+    insertText(out);
+    if (ta.value !== out) { ta.value = out; setDirty(true); }
+    ta.setSelectionRange(0, 0);
+    ta.scrollTop = st;
+    shown = false;
+    updateCount(allMatches());
+    refreshStatus();
+    setMsg(m.length + ' 件を置換しました');
+  }
+
+  $('fRep').onclick = replaceOne;
+  $('fRepAll').onclick = replaceAll;
+  fr.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); replaceOne(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
+  });
 
   // ---------- 表示設定 ----------
   const KEY = 'simple-text-editor:settings';
