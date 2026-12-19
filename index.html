@@ -284,7 +284,7 @@ footer {
     $('count').textContent = [...v].length.toLocaleString() + ' 文字';
     $('enc').textContent = encoding;
   }
-  function setDirty(d) { dirty = d; refreshTitle(); }
+  function setDirty(d) { dirty = d; refreshTitle(); schedulePersist(); }
 
   ta.addEventListener('input', () => { setDirty(true); refreshStatus(); });
   ['keyup', 'click', 'select'].forEach(e => ta.addEventListener(e, refreshStatus));
@@ -328,6 +328,7 @@ footer {
     const text = await decode(file);
     ta.value = text;
     handle = h || null;
+    persistHandle();
     fileName = file.name;
     setDirty(false);
     refreshStatus();
@@ -339,7 +340,10 @@ footer {
   // ---------- 新規 ----------
   // 現在のタブはそのままに、空の状態のエディタを新しいタブで開く
   $('btnNew').onclick = () => {
-    const w = window.open(location.href, '_blank');
+    const u = new URL(location.href);
+    u.hash = '';
+    u.searchParams.set('fresh', '1'); // 新しいタブは前のタブの状態を引き継がない
+    const w = window.open(u.href, '_blank');
     if (!w) setMsg('新しいタブを開けませんでした（ポップアップがブロックされている可能性があります）', true);
   };
 
@@ -407,6 +411,7 @@ footer {
       });
       if (await writeTo(h)) {
         handle = h;
+        persistHandle();
         fileName = h.name;
         setDirty(false); refreshStatus();
         setMsg('保存しました: ' + h.name);
@@ -419,6 +424,7 @@ footer {
   async function save() {
     if (!handle) return saveAs();
     try {
+      if (!(await ensurePerm(handle))) { setMsg('書き込みが許可されませんでした', true); return; }
       if (await writeTo(handle)) {
         setDirty(false); refreshStatus();
         setMsg('保存しました: ' + fileName);
@@ -771,6 +777,131 @@ footer {
       if (f) await loadFile(f, null);
     } catch (err) { setMsg('開けませんでした: ' + err.message, true); }
   });
+
+  // ---------- 状態の保持（他のアプリから戻ったとき用） ----------
+  // Android はメモリ節約のためタブを破棄することがあり、戻ると再読み込みされる。
+  // そのときファイル名などが消えないよう、タブごとに状態を保存して復元する。
+  const K_ID = 'simple-text-editor:tab';
+  const K_STATE = 'simple-text-editor:state';
+  let restored = false;
+  let persistTimer = null;
+
+  // 「新規」で開いたタブは、コピーされた前のタブの状態を捨てる
+  try {
+    const params = new URLSearchParams(location.search);
+    if (params.has('fresh')) {
+      sessionStorage.removeItem(K_ID);
+      sessionStorage.removeItem(K_STATE);
+      params.delete('fresh');
+      const q = params.toString();
+      history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash);
+    }
+  } catch {}
+
+  let tabId;
+  try {
+    tabId = sessionStorage.getItem(K_ID);
+    if (!tabId) {
+      tabId = (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random());
+      sessionStorage.setItem(K_ID, tabId);
+    }
+  } catch { tabId = 'tmp-' + Math.random(); }
+
+  // ファイルハンドルは IndexedDB に保存する
+  function idb() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('simple-text-editor', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('handles');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+  }
+  async function idbDo(mode, fn) {
+    const db = await idb();
+    return new Promise((res, rej) => {
+      const tx = db.transaction('handles', mode);
+      const req = fn(tx.objectStore('handles'));
+      tx.oncomplete = () => res(req && req.result);
+      tx.onerror = () => rej(tx.error);
+    });
+  }
+  async function persistHandle() {
+    try {
+      if (handle) await idbDo('readwrite', s => s.put({ handle, t: Date.now() }, tabId));
+      else await idbDo('readwrite', s => s.delete(tabId));
+    } catch {}
+  }
+  async function pruneHandles() {
+    try {
+      const db = await idb();
+      const tx = db.transaction('handles', 'readwrite');
+      const s = tx.objectStore('handles');
+      const limit = Date.now() - 14 * 24 * 3600 * 1000;
+      s.openCursor().onsuccess = e => {
+        const c = e.target.result;
+        if (!c) return;
+        if (!c.value || !c.value.t || c.value.t < limit) c.delete();
+        c.continue();
+      };
+    } catch {}
+  }
+
+  async function ensurePerm(h) {
+    if (!h.queryPermission) return true;
+    const opt = { mode: 'readwrite' };
+    if ((await h.queryPermission(opt)) === 'granted') return true;
+    return (await h.requestPermission(opt)) === 'granted';
+  }
+
+  function persistNow() {
+    if (!restored) return;
+    clearTimeout(persistTimer);
+    persistTimer = null;
+    const st = { name: fileName, enc: encoding, dirty, text: ta.value };
+    try {
+      sessionStorage.setItem(K_STATE, JSON.stringify(st));
+    } catch {
+      try { // 容量不足なら本文を除いて名前だけでも残す
+        delete st.text;
+        sessionStorage.setItem(K_STATE, JSON.stringify(st));
+      } catch {}
+    }
+  }
+  function schedulePersist() {
+    if (!restored || persistTimer) return;
+    persistTimer = setTimeout(persistNow, 500);
+  }
+
+  async function restoreState() {
+    let st = null;
+    try { st = JSON.parse(sessionStorage.getItem(K_STATE) || 'null'); } catch {}
+    if (st) {
+      if (typeof st.text === 'string') ta.value = st.text;
+      fileName = st.name || '無題';
+      encoding = st.enc || 'UTF-8';
+      try {
+        const rec = await idbDo('readonly', s => s.get(tabId));
+        if (rec && rec.handle) handle = rec.handle;
+      } catch {}
+    }
+    restored = true;
+    if (st) {
+      setDirty(!!st.dirty);
+      refreshStatus();
+      if (fileName !== '無題') {
+        setMsg('前の状態を復元しました: ' + fileName + (handle ? '（保存時に書き込みの許可を求められることがあります）' : ''));
+      }
+    }
+    pruneHandles();
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') persistNow();
+  });
+  window.addEventListener('pagehide', persistNow);
+  // フォーム復元より後に反映するため、読み込み完了後に実行する
+  if (document.readyState === 'complete') restoreState();
+  else window.addEventListener('load', restoreState);
 
   refreshTitle();
   refreshStatus();
