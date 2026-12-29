@@ -403,37 +403,29 @@ footer {
     setMsg('ダウンロードしました: ' + name);
   }
 
-  // 保存ダイアログに渡す拡張子の一覧。「すべてのファイル」も選べるままにしてある。
-  const SAVE_TYPES = [
-    { description: 'テキスト', accept: { 'text/plain': ['.txt', '.log'] } },
-    { description: 'HTML', accept: { 'text/html': ['.html', '.htm'] } },
-    { description: 'CSS', accept: { 'text/css': ['.css'] } },
-    { description: 'JavaScript', accept: { 'text/javascript': ['.js', '.mjs'] } },
-    { description: 'JSON', accept: { 'application/json': ['.json'] } },
-    { description: 'Markdown', accept: { 'text/markdown': ['.md'] } },
-    { description: 'CSV', accept: { 'text/csv': ['.csv'] } },
-    { description: 'XML', accept: { 'application/xml': ['.xml'] } },
-    { description: 'Python', accept: { 'text/x-python': ['.py'] } },
-    { description: 'シェルスクリプト', accept: { 'text/x-shellscript': ['.sh'] } }
-  ];
+  // 保存ダイアログ。拡張子ごとの種類を渡すと、端末が特定の拡張子を自動で付けてしまうため、
+  // 種類は「何でも」（*/*）の1つだけにして、入力した名前をそのまま使わせる。
+  const SAVE_EXTS = ['.txt', '.log', '.html', '.htm', '.css', '.js', '.mjs', '.json',
+                     '.md', '.csv', '.xml', '.py', '.sh'];
 
-  function saveTypesFor(name) {
-    const m = /\.[^.\\/]+$/.exec(name);
-    const ext = m ? m[0].toLowerCase() : '';
-    const hit = SAVE_TYPES.findIndex(t => Object.values(t.accept)[0].includes(ext));
-    if (hit <= 0) return SAVE_TYPES;
-    // 現在の拡張子に合う種類を先頭にする
-    return [SAVE_TYPES[hit], ...SAVE_TYPES.filter((_, i) => i !== hit)];
+  async function pickSaveHandle(suggested) {
+    try {
+      return await window.showSaveFilePicker({
+        suggestedName: suggested,
+        types: [{ description: 'すべてのファイル', accept: { '*/*': SAVE_EXTS } }]
+      });
+    } catch (err) {
+      if (err.name === 'AbortError') throw err;
+      // 種類の指定が受け付けられない環境では、指定なしで開く
+      return await window.showSaveFilePicker({ suggestedName: suggested });
+    }
   }
 
   async function saveAs() {
     if (!hasFS) return downloadFallback();
     try {
       const suggested = fileName === '無題' ? '無題.txt' : fileName;
-      const h = await window.showSaveFilePicker({
-        suggestedName: suggested,
-        types: saveTypesFor(suggested)
-      });
+      const h = await pickSaveHandle(suggested);
       if (await writeTo(h)) {
         handle = h;
         persistHandle();
